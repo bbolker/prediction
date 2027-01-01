@@ -7,8 +7,13 @@ prediction.loess <- function(model, data = find_data(model, parent.frame()), at 
     # extract predicted values
     data <- data
     if (missing(data) || is.null(data)) {
-        pred <- predict(model, type = type, se = TRUE, ...)
-        pred <- make_data_frame(fitted = pred[["fit"]], se.fitted = pred[["se.fit"]])
+        if (isTRUE(calculate_se)) {
+            pred <- predict(model, type = type, se = TRUE, ...)
+            pred <- make_data_frame(fitted = pred[["fit"]], se.fitted = pred[["se.fit"]])
+        } else {
+            pred <- predict(model, type = type, se = FALSE, ...)
+            pred <- make_data_frame(fitted = pred, se.fitted = rep(NA_real_, length(pred)))
+        }
     } else {
         # setup data
         if (is.null(at)) {
@@ -18,9 +23,15 @@ prediction.loess <- function(model, data = find_data(model, parent.frame()), at 
             at_specification <- attr(out, "at_specification")
         }
         # calculate predictions
-        tmp <- predict(model, newdata = out, type = type, se = TRUE, ...)
-        # cbind back together
-        pred <- make_data_frame(out, fitted = tmp[["fit"]], se.fitted = tmp[["se.fit"]])
+        if (isTRUE(calculate_se)) {
+            tmp <- predict(model, newdata = out, type = type, se = TRUE, ...)
+            # cbind back together
+            pred <- make_data_frame(out, fitted = tmp[["fit"]], se.fitted = tmp[["se.fit"]])
+        } else {
+            tmp <- predict(model, newdata = out, type = type, se = FALSE, ...)
+            # cbind back together
+            pred <- make_data_frame(out, fitted = tmp, se.fitted = rep(NA_real_, nrow(out)))
+        }
     }
     
     # variance(s) of average predictions
