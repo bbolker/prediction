@@ -1,3 +1,10 @@
+## prediction 0.3.18.9000 (development version)
+
+* `find_data()` looks for the data in the environment where the model was specified and checks that they agree with the model frame. Before, it could return a different object with the same name, or data modified after estimation, and every result computed from it was wrong without warning.
+* `find_data()` works for models estimated in a pipe or in `purrr::map()`. It falls back on the model frame when the data cannot be found. (#183 in leeper/margins, #2 in bbolker/margins)
+* `find_data()` returns the original data for "merMod" models in which a variable enters only transformed, e.g., `log(x)`.
+* `prediction()` for "svyglm", "loess" and "survreg" no longer computes standard errors when `calculate_se = FALSE`. `margins()` calls it that way many times, so it is faster for these models. (#124 in leeper/margins)
+
 ## prediction 0.3.18
 
 * under new maintainership

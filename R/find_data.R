@@ -24,36 +24,101 @@ find_data.default <- function(model, env = parent.frame(), ...) {
     form <- try(terms(model), silent = TRUE)
     if (inherits(form, "try-error") && is.null(model[["call"]])) {
         stop("'find_data()' requires a formula call")
-    } else  {
-        if (!is.null(model[["call"]][["data"]])) {
-            dat <- eval(model[["call"]][["data"]], env)
-            if (inherits(dat, "try-error")) {
-                dat <- get_all_vars(model, data = model[["call"]][["data"]])
+    }
+    frame <- if (is.list(model) && is.data.frame(model[["model"]])) model[["model"]] else NULL
+    locate_data(model, call = model[["call"]], form = form, frame = frame, 
+                na_action = model[["na.action"]], env = env)
+}
+
+# Evaluate the `data` argument of the modelling call. The object it names may be
+# found in the environment where the formula was created (e.g., inside the
+# function that estimated the model), in `env`, or in neither; an unrelated object
+# with the same name may also exist in one of them. So try both and keep the
+# first one that agrees with the model frame stored in the model.
+locate_data <- function(model, call, form, frame, na_action, env) {
+    form_env <- if (inherits(form, "try-error")) NULL else environment(form)
+    envs <- c(if (is.environment(form_env)) list(form_env), list(env))
+    candidates <- list()
+    failure <- NULL
+    for (e in envs) {
+        dat <- try(data_from_env(model, call, na_action, e), silent = TRUE)
+        if (inherits(dat, "try-error")) {
+            failure <- dat
+        } else if (!is.null(dat)) {
+            if (is.null(frame) || agrees_with_frame(dat, frame)) {
+                return(dat)
             }
-        } else {
-            dat <- get_all_vars(model, data = env)
-        }
-        # handle subset
-        if (!is.null(model[["call"]][["subset"]])) {
-            subs <- try(eval(model[["call"]][["subset"]], dat), silent = TRUE)
-            if (inherits(subs, "try-error")) {
-                subs <- try(eval(model[["call"]][["subset"]], env), silent = TRUE)
-                if (inherits(subs, "try-error")) {
-                    subs <- TRUE
-                    warning("'find_data()' cannot locate variable(s) used in 'subset'")
-                }
-            }
-            dat <- dat[subs, , drop = FALSE]
-        }
-        # handle na.action
-        if (!is.null(model[["na.action"]])) {
-            dat <- dat[-model[["na.action"]], , drop = FALSE]
+            candidates <- c(candidates, list(dat))
         }
     }
-    if (is.null(dat)) {
-        stop("'find_data()' requires a formula call")
+    # nothing agrees: the model frame is as good as the data if it has all variables untransformed
+    if (!is.null(frame) && !inherits(form, "try-error") && all(all.vars(form) %in% names(frame))) {
+        return(frame)
+    }
+    if (length(candidates)) {
+        warning("The data found for this model differ from those used to estimate it. Specify them with the 'data' argument.", call. = FALSE)
+        # `env` is the last one, and the one that was used before
+        return(candidates[[length(candidates)]])
+    }
+    if (!is.null(failure)) {
+        stop(conditionMessage(attr(failure, "condition")), ". Specify the data with the 'data' argument.", call. = FALSE)
+    }
+    stop("'find_data()' requires a formula call")
+}
+
+data_from_env <- function(model, call, na_action, env) {
+    if (!is.null(call[["data"]])) {
+        dat <- eval(call[["data"]], env)
+        if (is.function(dat)) {
+            stop(sprintf("object '%s' is a function, not a data frame", deparse(call[["data"]])[1L]))
+        }
+    } else {
+        dat <- get_all_vars(model, data = env)
+    }
+    # handle subset
+    if (!is.null(call[["subset"]])) {
+        subs <- try(eval(call[["subset"]], dat, env), silent = TRUE)
+        if (inherits(subs, "try-error")) {
+            subs <- TRUE
+            warning("'find_data()' cannot locate variable(s) used in 'subset'")
+        } else if (is.logical(subs)) {
+            # as `subset()` and `model.frame()` do
+            subs <- subs & !is.na(subs)
+        }
+        dat <- dat[subs, , drop = FALSE]
+    }
+    # handle na.action
+    if (!is.null(na_action)) {
+        dat <- dat[-na_action, , drop = FALSE]
     }
     dat
+}
+
+# do the variables that enter the model untransformed have the same values in both?
+agrees_with_frame <- function(dat, frame) {
+    if (!is.data.frame(dat)) {
+        # matrices, lists and environments cannot be compared
+        return(TRUE)
+    }
+    if (nrow(dat) != nrow(frame)) {
+        return(FALSE)
+    }
+    for (v in intersect(names(frame), names(dat))) {
+        x <- dat[[v]]
+        y <- frame[[v]]
+        if (!is.null(dim(x)) || !is.null(dim(y))) {
+            next
+        }
+        if (is.numeric(x) && is.numeric(y)) {
+            same <- isTRUE(all.equal(as.vector(unclass(x)), as.vector(unclass(y)), check.attributes = FALSE))
+        } else {
+            same <- identical(as.character(x), as.character(y))
+        }
+        if (!same) {
+            return(FALSE)
+        }
+    }
+    TRUE
 }
 
 #' @rdname find_data
@@ -102,7 +167,15 @@ find_data.mca <- function(model, env = parent.frame(), ...) {
 #' @importFrom stats model.frame
 #' @export
 find_data.merMod <- function(model, env = parent.frame(), ...) {
-    model.frame(model)
+    frame <- stats::model.frame(model)
+    form <- stats::formula(model)
+    if (all(all.vars(form) %in% names(frame))) {
+        return(frame)
+    }
+    # a variable enters only transformed, e.g., log(x), so it is not in the model frame
+    dat <- try(locate_data(model, call = stats::getCall(model), form = form, frame = frame,
+                           na_action = attr(frame, "na.action"), env = env), silent = TRUE)
+    if (is.data.frame(dat)) dat else frame
 }
 
 #' @rdname find_data
